@@ -1,0 +1,28 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Local user data that must never be published
+config.toml
+*.toml.bak
+backup/
+backups/
+*.bak
+*.bak.*
+kcminputrc*
+*.log
+magicpad-recording*.json
+*.hidraw
+*.dump
+recordings/
+
+# Work in progress / captures
+tools/mac-capture/
+
+# Editors / OS
+.vscode/
+.idea/
+*.swp
+.DS_Store

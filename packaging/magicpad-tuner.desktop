@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Magic Trackpad Tuner (magicpad)
+Comment=Tune pointer acceleration, scrolling, momentum, clicks and gestures
+Exec=@BIN@/magicpad-tuner
+Icon=input-touchpad
+Categories=Settings;HardwareSettings;
+Terminal=false

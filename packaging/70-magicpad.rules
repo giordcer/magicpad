@@ -1,0 +1,10 @@
+# magicpad: let the active desktop user (seat ACL via 'uaccess') read Apple Magic Trackpad
+# evdev nodes and write /dev/uinput. Nothing else is opened up. Remove: sudo uninstall.sh --system
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Apple Inc. Magic Trackpad*", TAG+="uaccess"
+ACTION!="remove", SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Magic Trackpad*", TAG+="uaccess"
+# hidraw of the trackpad only: lets magicpad set the click feel (haptic strength / silent clicking)
+ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="*:004C:0265.*", TAG+="uaccess"
+ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="*:05AC:0265.*", TAG+="uaccess"
+ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="*:05AC:0324.*", TAG+="uaccess"
+ACTION!="remove", SUBSYSTEM=="hidraw", KERNELS=="*:004C:0324.*", TAG+="uaccess"
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"

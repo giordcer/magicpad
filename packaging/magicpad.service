@@ -1,0 +1,19 @@
+[Unit]
+Description=magicpad - macOS-like Apple Magic Trackpad 2 driver (userspace)
+After=graphical-session.target
+PartOf=graphical-session.target
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=simple
+Environment=PYTHONPATH=@SHARE@
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@PY@ -m magicpad.daemon
+# If it crashes, the kernel drops the EVIOCGRAB with the process, so the stock driver takes over
+# instantly. systemd retries 5x/minute, then leaves the stock driver in charge.
+Restart=on-failure
+RestartSec=1
+
+[Install]
+WantedBy=graphical-session.target
