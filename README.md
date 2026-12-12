@@ -116,11 +116,18 @@ Files installed:
 * **Force-click haptics (the second "thunk"):** `click.force_haptic`
   * `pulse` (default): the trackpad keeps clicking by itself, exactly as before. When you press through the force
     threshold, magicpad fires one haptic pulse (output report 0x53, the trackpad's one-shot actuator report;
-    over Bluetooth wrapped in 0xF2). Pick it with `click.force_pulse` = tick / click / release / force / custom
-    (`force_pulse_custom` = [A, B, C], `force_pulse_shape`). `click.force_release_pulse = true` adds a light tick
-    when you ease off.
+    over Bluetooth wrapped in 0xF2). `click.force_release_pulse = true` adds a light tick when you ease off.
+  * **Strength:** `click.force_strength` (0-100 %, default 60) is the one control you need: the slider with a
+    **Try** button in the tuner's Click tab, or `magicpadctl set click.force_strength 45`. Preview without
+    saving: `magicpadctl pulse force --strength 45`. Mapping: 0 = no pulse; 1-100 % scales the pulse's strength
+    bytes A/B/C linearly from a tick-level floor (12/04/04 hex) to the hard cap (3F/26/26, the published force
+    pulse), always in the force waveform shape. 60 % = 2D/18/18.
+  * **Precedence:** `click.force_pulse` (advanced) defaults to `strength`, which uses `force_strength`. Setting it
+    to a fixed preset (tick / click / release / force) or `custom` (`force_pulse_custom` = [A, B, C],
+    `force_pulse_shape`) makes `force_strength` ignored.
   * `hostclick`: like macOS, magicpad decides **both** clicks from pressure and plays a pulse for each
-    (`host_press_pressure`, `host_release_pressure`, `host_click_pulse`, `host_release_pulse`; the deep click uses
+    (`host_press_pressure`, `host_release_pressure`, `host_click_strength` (0-100 %, default 15, about the stock
+    medium click; same mapping in the click waveform shape), `host_release_pulse`; the deep click uses
     the force settings below). magicpad sends feature report 0x21 = 1 to switch the trackpad's own clicking off,
     and 0x21 = 0 to switch it back on when it stops, pauses (`magicpadctl pause` or the 5-finger hold), crashes
     (Python `atexit` and `finally`), is killed (systemd `ExecStopPost` runs `magicpadctl restore-click`), hangs
@@ -232,14 +239,16 @@ Files installed:
 | `haptic_click_custom` | `[23, 6, 6]` |  | custom: press feedback bytes [A, B, C] (A <= 48, B/C <= 12; macOS firm = [30, 8, 8]) |
 | `haptic_release_custom` | `[20, 0, 0]` |  | custom: release feedback bytes [A, B, C] |
 | `force_haptic` | `"pulse"` | off / pulse / hostclick | Force-click haptic (the macOS second 'thunk'): off; pulse = keep the trackpad's own click and fire one pulse at the force threshold; hostclick = magicpad makes both clicks from pressure (trackpad's own clicking switched off while magicpad runs, restored on exit/pause) |
-| `force_pulse` | `"force"` | tick / click / release / force / custom | Pulse played at the force threshold: tick / click / release / force / custom |
+| `force_strength` | `60` | 0 - 100 | Force-click haptic strength, % (0 = no pulse, 1 = tick-level, 100 = strongest allowed). Used when force_pulse = strength (the default) |
+| `force_pulse` | `"strength"` | strength / tick / click / release / force / custom | Advanced: what plays at the force threshold. strength = force-shaped pulse at force_strength (default); tick / click / release / force = a fixed preset; custom = force_pulse_custom bytes |
 | `force_pulse_custom` | `[48, 30, 30]` |  | custom force pulse strength [A, B, C] (capped at the force preset 63, 38, 38) |
 | `force_pulse_shape` | `"force"` | tick / click / release / force | custom force pulse: waveform shape borrowed from this preset |
 | `force_release_pulse` | `false` |  | Also play a light pulse when you ease off a force click |
 | `force_hysteresis` | `30` | 5 - 100 | Force click re-arms when pressure drops this far below the threshold |
 | `host_press_pressure` | `80` | 20 - 200 | hostclick: pressure (0-253) that makes a click |
 | `host_release_pressure` | `45` | 5 - 180 | hostclick: pressure below which the click releases |
-| `host_click_pulse` | `"click"` | off / tick / click / release / force | hostclick: pulse played on click |
+| `host_click_strength` | `15` | 0 - 100 | hostclick: normal-click haptic strength, % (0 = none; about 15 feels like the stock medium click). Used when host_click_pulse = strength (the default) |
+| `host_click_pulse` | `"strength"` | strength / off / tick / click / release / force | hostclick: pulse played on click (strength = click-shaped pulse at host_click_strength) |
 | `host_release_pulse` | `"release"` | off / tick / click / release / force | hostclick: pulse played on release |
 | `watchdog_s` | `2.0` | 0.5 - 10 | hostclick: restore the trackpad's own clicking if magicpad stalls this long |
 

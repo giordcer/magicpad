@@ -106,8 +106,13 @@ S: list[Opt] = [
         "Force-click haptic (the macOS second 'thunk'): off; pulse = keep the trackpad's own click and fire one "
         "pulse at the force threshold; hostclick = magicpad makes both clicks from pressure (trackpad's own clicking "
         "switched off while magicpad runs, restored on exit/pause)", choices=("off", "pulse", "hostclick")),
-    Opt("click", "force_pulse", "force", "Pulse played at the force threshold: tick | click | release | force | custom",
-        choices=("tick", "click", "release", "force", "custom")),
+    Opt("click", "force_strength", 60,
+        "Force-click haptic strength, % (0 = no pulse, 1 = tick-level, 100 = strongest allowed). "
+        "Used when force_pulse = strength (the default)", 0, 100, 1),
+    Opt("click", "force_pulse", "strength",
+        "Advanced: what plays at the force threshold. strength = force-shaped pulse at force_strength (default); "
+        "tick | click | release | force = a fixed preset; custom = force_pulse_custom bytes",
+        choices=("strength", "tick", "click", "release", "force", "custom"), advanced=True),
     Opt("click", "force_pulse_custom", [0x30, 0x1E, 0x1E],
         "custom force pulse strength [A, B, C] (capped at the force preset 63, 38, 38)", advanced=True),
     Opt("click", "force_pulse_shape", "force", "custom force pulse: waveform shape borrowed from this preset",
@@ -116,8 +121,12 @@ S: list[Opt] = [
     Opt("click", "force_hysteresis", 30, "Force click re-arms when pressure drops this far below the threshold", 5, 100, 1),
     Opt("click", "host_press_pressure", 80, "hostclick: pressure (0-253) that makes a click", 20, 200, 1),
     Opt("click", "host_release_pressure", 45, "hostclick: pressure below which the click releases", 5, 180, 1),
-    Opt("click", "host_click_pulse", "click", "hostclick: pulse played on click",
-        choices=("off", "tick", "click", "release", "force")),
+    Opt("click", "host_click_strength", 15,
+        "hostclick: normal-click haptic strength, % (0 = none; about 15 feels like the stock medium click). "
+        "Used when host_click_pulse = strength (the default)", 0, 100, 1),
+    Opt("click", "host_click_pulse", "strength",
+        "hostclick: pulse played on click (strength = click-shaped pulse at host_click_strength)",
+        choices=("strength", "off", "tick", "click", "release", "force"), advanced=True),
     Opt("click", "host_release_pulse", "release", "hostclick: pulse played on release",
         choices=("off", "tick", "click", "release", "force")),
     Opt("click", "watchdog_s", 2.0, "hostclick: restore the trackpad's own clicking if magicpad stalls this long",

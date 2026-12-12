@@ -250,7 +250,8 @@ def cmd_haptic(a):
     if a.level is None:
         cfg = C.load()
         print(f"click.haptic = {cfg['click']['haptic']}, click.silent = {cfg['click']['silent']}, "
-              f"click.force_haptic = {cfg['click']['force_haptic']} ({cfg['click']['force_pulse']})")
+              f"click.force_haptic = {cfg['click']['force_haptic']} ({cfg['click']['force_pulse']}, "
+              f"force_strength {cfg['click']['force_strength']}%)")
         try:
             from .daemon import STATUS
             st = json.load(open(STATUS))
@@ -282,15 +283,24 @@ def cmd_pulse(a):
     """Fire ONE haptic pulse (output report 0x53). Capped at the published force pulse."""
     from . import haptics as Hp
     try:
-        abc = [int(v, 0) for v in a.abc] if a.name == "custom" else None
-        body = Hp.pulse_body(a.name, abc, a.shape)
+        if a.strength is not None:
+            if a.name == "custom":
+                sys.exit("--strength works with tick|click|release|force (it picks the waveform shape)")
+            body = Hp.strength_body(a.strength, a.name)
+            if body is None:
+                print("strength 0 = no pulse")
+                return
+        else:
+            abc = [int(v, 0) for v in a.abc] if a.name == "custom" else None
+            body = Hp.pulse_body(a.name, abc, a.shape)
     except ValueError as e:
         sys.exit(str(e))
     node, kind = _haptic_target()
     if node is None:
         sys.exit(kind)
     rep = Hp.pulse_report(body, kind)
-    print(f"{a.name}: {rep.hex(' ')}  -> {node} ({kind})")
+    label = a.name + (f" @ {a.strength:g}%" if a.strength is not None else "")
+    print(f"{label}: {rep.hex(' ')}  -> {node} ({kind})")
     if a.dry_run:
         return
     if not os.access(node, os.W_OK):
@@ -357,6 +367,8 @@ def main(argv=None):
     q.add_argument("abc", nargs="*", help="custom: strength bytes A B C (e.g. 0x30 0x1e 0x1e)")
     q.add_argument("--shape", default="click", choices=["tick", "click", "release", "force"],
                    help="custom: waveform shape to borrow (default click)")
+    q.add_argument("--strength", type=float, metavar="PCT",
+                   help="0-100: preview a strength-slider pulse in this preset's waveform shape (force = force click)")
     q.add_argument("--dry-run", action="store_true", help="print the bytes, send nothing")
     q.set_defaults(f=cmd_pulse)
     q = sp.add_parser("restore-click", help="switch the trackpad back to its own clicking (undo host-click mode)")

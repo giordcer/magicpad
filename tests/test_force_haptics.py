@@ -174,6 +174,45 @@ class EngineHaptics(unittest.TestCase):
         self.assertEqual(out.haptics(), [])
 
 
+class StrengthSlider(unittest.TestCase):
+    def test_endpoints(self):
+        self.assertIsNone(Hp.strength_abc(0))
+        self.assertIsNone(Hp.strength_body(0))
+        self.assertIsNone(Hp.strength_abc(-5))
+        self.assertEqual(Hp.strength_abc(1), (0x12, 0x04, 0x04))
+        self.assertEqual(Hp.strength_abc(100), (0x3F, 0x26, 0x26))
+        self.assertEqual(Hp.strength_abc(500), (0x3F, 0x26, 0x26))
+        self.assertEqual(Hp.strength_body(100, "force"), FORCE)
+
+    def test_default_60(self):
+        self.assertEqual(Hp.strength_abc(60), (0x2D, 0x18, 0x18))
+        self.assertEqual(C.defaults()["click"]["force_strength"], 60)
+        self.assertEqual(C.defaults()["click"]["force_pulse"], "strength")
+
+    def test_monotonic_and_capped(self):
+        prev = (0, 0, 0)
+        for pct in range(1, 101):
+            abc = Hp.strength_abc(pct)
+            self.assertTrue(all(a >= b for a, b in zip(abc, prev)), pct)
+            prev = abc
+            for shape in Hp.PULSE_NAMES:
+                body = Hp.strength_body(pct, shape)
+                self.assertTrue(all(v <= c for v, c in zip(body, FORCE)), (pct, shape))
+                self.assertEqual((body[1], body[4], body[9]), abc)
+
+    def test_shape_kept(self):
+        b = Hp.strength_body(50, "force")
+        self.assertEqual((b[2], b[11], b[12]), (0x96, 0x64, 0x18))
+        b = Hp.strength_body(50, "click")
+        self.assertEqual((b[2], b[11], b[12]), (0x78, 0x48, 0x12))
+
+    def test_config_range_and_set(self):
+        self.assertEqual(C.parse('[click]\nforce_strength = 250\n')["click"]["force_strength"], 100)
+        self.assertEqual(C.parse('[click]\nforce_strength = -3\n')["click"]["force_strength"], 0)
+        text = C.set_in_text(C.default_text(), "click", "force_strength", "35")
+        self.assertEqual(C.parse(text)["click"]["force_strength"], 35)
+
+
 class Stub:
     def __init__(self, **kw):
         self.__dict__.update(kw)
@@ -227,12 +266,24 @@ class DaemonRestorePaths(unittest.TestCase):
 
     def test_on_haptic_maps_config(self):
         d = self.make("pulse")
+        d.on_haptic("force")                                # default: force_strength 60 %
+        self.assertEqual(d.act.writes[-1].hex(" "), "f2 53 01 2d 96 02 18 24 30 06 01 18 18 64 18")
+        d.act.last_pulse = 0
+        d.cfg = C.parse('[click]\nforce_pulse = "force"\n')
         d.on_haptic("force")
         self.assertEqual(d.act.writes[-1].hex(" "), "f2 53 01 3f 96 02 26 24 30 06 01 26 18 64 18")
         d.act.last_pulse = 0
         d.cfg = C.parse('[click]\nforce_pulse = "custom"\nforce_pulse_custom = [255, 1, 2]\n')
         d.on_haptic("force")
         self.assertEqual(d.act.writes[-1][3], 0x3F)        # capped
+        d.act.last_pulse = 0
+        d.cfg = C.parse('[click]\nforce_strength = 0\n')
+        n0 = len(d.act.writes)
+        d.on_haptic("force")
+        self.assertEqual(len(d.act.writes), n0)             # 0 % = no pulse
+        d.cfg = C.parse('[click]\nhost_click_strength = 100\n')
+        d.on_haptic("click")
+        self.assertEqual(d.act.writes[-1].hex(" "), "f2 53 01 3f 78 02 26 24 30 06 01 26 18 48 12")
         d.paused = True
         n = len(d.act.writes)
         d.act.last_pulse = 0

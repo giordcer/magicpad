@@ -92,6 +92,25 @@ def pulse_body(name: str, abc=None, shape: str = "click") -> list[int]:
     return cap_body(PULSES[name])
 
 
+# Strength slider: 1..100 % maps linearly from a tick-level floor to the capped max (the force preset).
+STRENGTH_FLOOR = (0x12, 0x04, 0x04)      # A like the tick preset, B/C like macOS's light click
+STRENGTH_MAX = (0x3F, 0x26, 0x26)        # A/B/C of the force preset = the hard cap
+
+
+def strength_abc(pct) -> tuple[int, int, int] | None:
+    """0 -> None (no pulse); 1..100 -> (A, B, C) between STRENGTH_FLOOR and STRENGTH_MAX."""
+    p = max(0.0, min(100.0, float(pct)))
+    if p <= 0:
+        return None
+    f = p / 100.0
+    return tuple(int(round(lo + (hi - lo) * f)) for lo, hi in zip(STRENGTH_FLOOR, STRENGTH_MAX))
+
+
+def strength_body(pct, shape: str = "force") -> list[int] | None:
+    abc = strength_abc(pct)
+    return None if abc is None else pulse_body("custom", abc, shape)
+
+
 def pulse_report(body, kind: str) -> bytes:
     body = cap_body(body)
     return bytes(([BT_WRAP, PULSE_ID] if kind == "bt" else [PULSE_ID]) + body)

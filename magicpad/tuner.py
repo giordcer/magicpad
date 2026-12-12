@@ -18,6 +18,9 @@ LABELS = {"pointer": "Pointer", "scroll": "Scrolling", "momentum": "Momentum", "
           "device": "Device"}
 
 
+# strength sliders that get a 'Try' button -> waveform shape used to preview them
+TRY_KEYS = {"click.force_strength": "force", "click.host_click_strength": "click"}
+
 class CurvePlot(QtWidgets.QWidget):
     def __init__(self):
         super().__init__()
@@ -179,6 +182,8 @@ class Tuner(QtWidgets.QWidget):
             s.setValue(int(round((val - o.lo) / step)))
             s.blockSignals(False)
             self.changed(key, val)
+        if key in TRY_KEYS:
+            s.setTracking(False)            # apply when the slider is released, not while dragging
         s.valueChanged.connect(from_slider)
         sp.valueChanged.connect(from_spin)
         reset = QtWidgets.QToolButton(text="↺")
@@ -187,6 +192,11 @@ class Tuner(QtWidgets.QWidget):
         h.addWidget(s, 1)
         h.addWidget(sp)
         h.addWidget(reset)
+        if key in TRY_KEYS:
+            tb = QtWidgets.QPushButton("Try")
+            tb.setToolTip("play one pulse at this strength")
+            tb.clicked.connect(lambda _=False, sp=sp, k=key: self.try_strength(k, sp.value()))
+            h.addWidget(tb)
         return box
 
     def changed(self, key, val):
@@ -205,9 +215,18 @@ class Tuner(QtWidgets.QWidget):
         if hasattr(self, "plot"):
             self.plot.set_cfg(cfg["pointer"])
 
-    def pulse(self, name):
+    def try_strength(self, key, val):
+        import time
+        now = time.monotonic()
+        if now - getattr(self, "_last_try", 0.0) < 0.3:      # rate limit the Try button
+            return
+        self._last_try = now
+        shape = TRY_KEYS[key]
+        self.pulse(shape, ["--strength", f"{val:g}"])
+
+    def pulse(self, name, extra=()):
         import subprocess, sys
-        r = subprocess.run([sys.executable, "-m", "magicpad.cli", "pulse", name], capture_output=True, text=True)
+        r = subprocess.run([sys.executable, "-m", "magicpad.cli", "pulse", name, *extra], capture_output=True, text=True)
         self.status.setText((r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "")
 
     def apply_preset(self):
