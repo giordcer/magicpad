@@ -148,6 +148,28 @@ Files installed:
   To watch it live, run `magicpadctl monitor`: it shows the pressure bar, the "force at" threshold, and click and
   FORCE CLICK events.
 
+## Smooth scrolling on high-refresh monitors
+
+The Magic Trackpad 2 sends a touch report about 90 times a second over Bluetooth. A 144 Hz monitor draws 144 frames
+a second, so if every report became one scroll event, about a third of the frames would show no new scroll
+position and the scroll would look like it runs at a low frame rate (Bluetooth batching makes it worse). macOS
+avoids this by resampling. magicpad now does the same:
+
+* `scroll.output_hz` (default 240; 0 = off) spreads each report's distance over the time until the next report
+  and emits fresh scroll at this rate, for finger scrolling and for momentum (`momentum.rate_hz` = 0 follows it).
+  Set it at or above your monitor's refresh rate. Cost: about one report interval (~11 ms) of extra latency; no
+  distance is lost or added. `magicpadctl set scroll.output_hz 0` gives the old behaviour.
+* The virtual touchpad now has 400 units/mm instead of 40: libinput turns whole device units into scroll pixels,
+  and with `scroll.speed` below 1 the old 1/40 mm steps made small scrolls uneven.
+* `magicpadctl rate` measures the trackpad's own report rate and Bluetooth jitter while you scroll.
+* USB: plugging in the cable removes Bluetooth jitter and batching, but the sensor itself still reports at about the
+  same rate on the Magic Trackpad 2 (the 2024 USB-C model can report faster), so the resampler stays useful on USB.
+* Apps matter too: use a Wayland build. Firefox: `about:support` should say Window Protocol "wayland" (otherwise
+  start it with `MOZ_ENABLE_WAYLAND=1`), and keep `general.smoothScroll` on. Chrome/Chromium/Electron: `chrome://flags`
+  "Preferred Ozone platform" = Wayland (or `--ozone-platform=wayland`) and "Smooth Scrolling" enabled. XWayland apps
+  never get pixel-smooth touchpad scrolling or the monitor's full refresh rate.
+* Check the monitor really runs at its top rate: `kscreen-doctor -o` (the mode marked with * is active).
+
 ## Tuning
 
 * **GUI:** run `magicpad-tuner` (or open *Magic Trackpad Tuner* from the menu). It has tabs of
@@ -197,6 +219,7 @@ Files installed:
 |---|---|---|---|
 | `mode` | `"touchpad"` | touchpad / wheel / passthrough | touchpad = smooth finger scrolling via a virtual touchpad (best in Qt/GTK/Firefox) + magicpad momentum; wheel = hi-res wheel events from the virtual mouse; passthrough = stock libinput scrolling (no magicpad momentum) |
 | `speed` | `1.0` | 0.1 - 5 | Scroll speed multiplier |
+| `output_hz` | `240` | 0 - 480 | Scroll output rate. The trackpad reports about 90 times a second; magicpad spreads each report over time and emits at this rate so every frame of a high-refresh monitor gets fresh scroll (set it at or above your monitor's refresh rate). 0 = off: one event per trackpad report (adds no latency, looks choppier) |
 | `natural` | `true` |  | Natural (content follows fingers, like macOS default) scrolling |
 | `horizontal` | `true` |  | Allow horizontal scrolling |
 | `acceleration` | `0.6` | 0 - 3 | Scroll acceleration amount (0 = linear) |
@@ -218,7 +241,7 @@ Files installed:
 | `max_ms` | `4000` | 200 - 10000 | Momentum hard time limit |
 | `release_window_ms` | `50` | 10 - 300 | If fingers paused this long before lifting, no momentum |
 | `stop_hold_ms` | `160` | 0 - 400 | Touchpad mode: when you touch to stop momentum, hold the virtual fingers still this long so apps see zero velocity |
-| `rate_hz` | `120` | 30 - 240 | Momentum event rate |
+| `rate_hz` | `0` | 0 - 480 | Momentum event rate (0 = same as scroll.output_hz, or 120 if that is 0) |
 
 **[click]**
 

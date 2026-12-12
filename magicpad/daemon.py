@@ -31,7 +31,7 @@ from .linux_input import (
 
 log = logging.getLogger("magicpad")
 APPLE_IDS = {(0x05AC, 0x0265), (0x004C, 0x0265), (0x05AC, 0x0324), (0x004C, 0x0324)}
-VTP_RES = 40  # units/mm on the virtual touchpad
+VTP_RES = 400  # units/mm on the virtual touchpad (libinput scroll deltas are integer units: fine steps = smooth)
 RUNTIME = os.path.join(os.environ.get("XDG_RUNTIME_DIR", "/tmp"), "magicpad")
 STATUS = os.path.join(RUNTIME, "status.json")
 LIVE = os.path.join(RUNTIME, "live.json")
@@ -149,8 +149,8 @@ class UInputOutput(Output):
                 self.next_tid = self.next_tid % 65000 + 1
             else:
                 tp.emit(EV_ABS, ABS_MT_SLOT, self.slots[key])
-            tp.emit(EV_ABS, ABS_MT_POSITION_X, int(x * VTP_RES))
-            tp.emit(EV_ABS, ABS_MT_POSITION_Y, int(y * VTP_RES))
+            tp.emit(EV_ABS, ABS_MT_POSITION_X, round(x * VTP_RES))
+            tp.emit(EV_ABS, ABS_MT_POSITION_Y, round(y * VTP_RES))
         n = len(touches)
         tool = TOOL_FOR_COUNT.get(min(n, 5)) if n else None
         if tool != self.cur_tool:
@@ -161,8 +161,8 @@ class UInputOutput(Output):
             tp.emit(EV_KEY, BTN_TOUCH, 1 if n else 0)
             self.cur_tool = tool
         if touches:
-            tp.emit(EV_ABS, ABS_X, int(touches[0][1] * VTP_RES))
-            tp.emit(EV_ABS, ABS_Y, int(touches[0][2] * VTP_RES))
+            tp.emit(EV_ABS, ABS_X, round(touches[0][1] * VTP_RES))
+            tp.emit(EV_ABS, ABS_Y, round(touches[0][2] * VTP_RES))
         self.dirty_t = True
 
     def keys(self, codes):

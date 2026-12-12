@@ -245,3 +245,52 @@ class Momentum:
 
     def stop(self):
         self.active = False
+
+
+class ScrollSmoother:
+    """Upsamples ~90 Hz finger-scroll reports to the output rate.
+
+    Each report's distance is spread evenly over the time until the next report is expected
+    (an EMA of the real report interval), and sampled at the output rate. Nothing is lost or
+    invented: after the last report's segment ends, the emitted total equals the finger total.
+    Cost: about one report interval (~11 ms) of extra latency.
+    """
+
+    def __init__(self):
+        self.interval = 0.011
+        self.prev = None
+        self.segs: list[list[float]] = []     # [t0, t1, dx, dy, done_fraction]
+
+    @property
+    def active(self) -> bool:
+        return bool(self.segs)
+
+    def add(self, t: float, dx: float, dy: float):
+        if self.prev is not None:
+            dt = t - self.prev
+            if 0.002 <= dt <= 0.06:
+                self.interval += 0.2 * (min(0.025, max(0.004, dt)) - self.interval)
+        self.prev = t
+        self.segs.append([t, t + self.interval, dx, dy, 0.0])
+
+    def step(self, now: float):
+        ox = oy = 0.0
+        keep = []
+        for s in self.segs:
+            frac = 1.0 if now >= s[1] else max(0.0, (now - s[0]) / (s[1] - s[0]))
+            d = frac - s[4]
+            s[4] = frac
+            ox += s[2] * d
+            oy += s[3] * d
+            if frac < 1.0:
+                keep.append(s)
+        self.segs = keep
+        return ox, oy
+
+    def flush(self):
+        """Everything not yet emitted (used when the scroll ends so no distance is lost)."""
+        ox = sum(s[2] * (1 - s[4]) for s in self.segs)
+        oy = sum(s[3] * (1 - s[4]) for s in self.segs)
+        self.segs = []
+        self.prev = None
+        return ox, oy

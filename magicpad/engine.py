@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from collections import deque
 
 from .linux_input import BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA, parse_combo
-from .motion import PointerCurve, SpeedEstimator, Momentum, scroll_gain
+from .motion import PointerCurve, SpeedEstimator, Momentum, ScrollSmoother, scroll_gain
 
 # Size of the virtual touchpad used for scroll / pinch / swipe passthrough (mm).
 VTP_W, VTP_H = 800.0, 800.0
@@ -149,6 +149,8 @@ class Engine:
         self.fake = None                # (x, y) centroid of synthetic fingers when they are down
         self.fake_hold_until = None
         self.momentum = Momentum()
+        self.sscroll = ScrollSmoother()
+        self.sc_last = 0.0
         self.mom_last = 0.0
         # passthrough
         self.pass_on = False
@@ -175,6 +177,9 @@ class Engine:
     # ------------------------------------------------------------------ helpers
     def _c(self, sec, key):
         return self.cfg[sec][key]
+
+    def _mom_hz(self) -> float:
+        return float(self._c("momentum", "rate_hz") or self._c("scroll", "output_hz") or 120)
 
     def _is_thumb(self, c: Contact, others_active: bool) -> bool:
         p = self.cfg["palm"]
@@ -700,7 +705,12 @@ class Engine:
         g = scroll_gain(math.hypot(*v), self._c("scroll", "acceleration"),
                         self._c("scroll", "accel_ref_mm_s"), self._c("scroll", "max_gain"))
         k = g * self._c("scroll", "speed")
-        self._scroll_out(dx * k, dy * k)
+        if self._c("scroll", "output_hz") > 0:
+            if not self.sscroll.active:
+                self.sc_last = t
+            self.sscroll.add(t, dx * k, dy * k)
+        else:
+            self._scroll_out(dx * k, dy * k)
 
     def _hist_speed(self, t, window):
         pts = [h for h in self.scroll_hist if h[0] >= t - window]
@@ -754,6 +764,9 @@ class Engine:
         if smode == "passthrough":
             self._passthrough_end()
             return
+        rx, ry = self.sscroll.flush()           # emit what the smoother still holds: no distance is lost
+        if (rx or ry) and (self.fake is not None or smode == "wheel"):
+            self._scroll_out(rx, ry)
         mc = self.cfg["momentum"]
         started = False
         if fling and mc["enabled"] and self.scroll_hist:
@@ -829,7 +842,9 @@ class Engine:
         ds = [d for d in (self.tap_release_at, self.dragrelease_at, self.drag3_release_at,
                           self.fake_hold_until) if d is not None]
         if self.momentum.active:
-            ds.append(self.mom_last + 1.0 / self._c("momentum", "rate_hz"))
+            ds.append(self.mom_last + 1.0 / self._mom_hz())
+        if self.sscroll.active:
+            ds.append(self.sc_last + 1.0 / self._c("scroll", "output_hz"))
         if self.five is not None and not self.five["fired"]:
             ds.append(self.five["t"] + 2.0)
         return min(ds) if ds else None
@@ -851,7 +866,13 @@ class Engine:
         if self.drag3_release_at is not None and t >= self.drag3_release_at and self.mode != "drag3":
             self._drag3_release()
             did = True
-        if self.momentum.active and t >= self.mom_last + 0.5 / self._c("momentum", "rate_hz"):
+        if self.sscroll.active and t >= self.sc_last + 0.5 / self._c("scroll", "output_hz"):
+            self.sc_last = t
+            dx, dy = self.sscroll.step(t)
+            if (dx or dy) and (self.fake is not None or self._c("scroll", "mode") == "wheel"):
+                self._scroll_out(dx, dy)
+            did = True
+        if self.momentum.active and t >= self.mom_last + 0.5 / self._mom_hz():
             dx, dy = self.momentum.step(t)
             self.mom_last = t
             if dx or dy:
@@ -873,6 +894,7 @@ class Engine:
     def release_all(self, t):
         """Release every held button / virtual finger (used on pause, reload, disconnect)."""
         self.momentum.stop()
+        self.sscroll.flush()
         if self.held_click is not None:
             if not self.left_suppressed:
                 self.out.button(self.held_click, False)

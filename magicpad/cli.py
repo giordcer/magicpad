@@ -331,6 +331,53 @@ def cmd_restore_click(a):
     return 0
 
 
+def cmd_rate(a):
+    """Measure how often the trackpad itself reports (reads the hidraw node, needs no daemon changes)."""
+    import select, statistics, time
+    from . import haptics as Hp
+    node, kind = _haptic_target()
+    if node is None:
+        sys.exit(kind)
+    if not os.access(node, os.R_OK):
+        sys.exit(f"{node} not readable: {SUDO_HINT}")
+    fd = os.open(node, os.O_RDONLY | os.O_NONBLOCK | os.O_CLOEXEC)
+    print(f"listening on {node} ({kind}) for {a.seconds:g} s: two-finger scroll on the trackpad now ...")
+    stamps = []
+    end = time.monotonic() + a.seconds
+    try:
+        while time.monotonic() < end:
+            if select.select([fd], [], [], 0.2)[0]:
+                try:
+                    d = os.read(fd, 512)
+                except BlockingIOError:
+                    continue
+                if d and d[0] in (0x31, 0x02, 0x28):      # multitouch input report (BT 0x31, USB 0x28)
+                    stamps.append(time.monotonic())
+    finally:
+        os.close(fd)
+    runs, cur = [], []
+    for t in stamps:
+        if cur and t - cur[-1] > 0.15:
+            runs.append(cur)
+            cur = []
+        cur.append(t)
+    if cur:
+        runs.append(cur)
+    runs = [r for r in runs if len(r) >= 20]
+    if not runs:
+        print("no continuous touch data seen (keep fingers moving on the pad)")
+        return 1
+    gaps = [(r[i + 1] - r[i]) * 1000 for r in runs for i in range(len(r) - 1)]
+    gaps.sort()
+    n = len(gaps)
+    print(f"{sum(len(r) for r in runs)} reports in {len(runs)} touch run(s)")
+    print(f"rate {1000 / statistics.mean(gaps):.1f} Hz; interval ms: min {gaps[0]:.1f}  p10 {gaps[n // 10]:.1f}  "
+          f"median {statistics.median(gaps):.1f}  p90 {gaps[n * 9 // 10]:.1f}  max {gaps[-1]:.1f}")
+    late = sum(1 for g in gaps if g > 1.5 * statistics.median(gaps))
+    print(f"{100 * late / n:.0f}% of intervals are more than 1.5x the median (Bluetooth batching / jitter)")
+    return 0
+
+
 def cmd_tuner(a):
     from .tuner import main
     main()
@@ -357,6 +404,9 @@ def main(argv=None):
     q.add_argument("--seconds", type=float, default=10); q.add_argument("--out", default="magicpad-recording.json")
     q.set_defaults(f=cmd_record)
     sp.add_parser("tuner", help="open the GUI tuner").set_defaults(f=cmd_tuner)
+    q = sp.add_parser("rate", help="measure the trackpad's own report rate and jitter (scroll while it runs)")
+    q.add_argument("--seconds", type=float, default=15)
+    q.set_defaults(f=cmd_rate)
     sp.add_parser("monitor", help="live pressure / click / force-click view").set_defaults(f=cmd_monitor)
     q = sp.add_parser("haptic", help="show or set click feel: light | medium | firm | off | unchanged")
     q.add_argument("level", nargs="?", choices=["light", "medium", "firm", "off", "unchanged", "custom"])

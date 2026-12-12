@@ -53,6 +53,11 @@ S: list[Opt] = [
         "wheel = hi-res wheel events from the virtual mouse; passthrough = stock libinput scrolling (no magicpad momentum)",
         choices=("touchpad", "wheel", "passthrough")),
     Opt("scroll", "speed", 1.0, "Scroll speed multiplier", 0.1, 5.0, 0.05),
+    Opt("scroll", "output_hz", 240,
+        "Scroll output rate. The trackpad reports about 90 times a second; magicpad spreads each report over time "
+        "and emits at this rate so every frame of a high-refresh monitor gets fresh scroll (set it at or above your "
+        "monitor's refresh rate). 0 = off: one event per trackpad report (adds no latency, looks choppier)",
+        0, 480, 10),
     Opt("scroll", "natural", True, "Natural (content follows fingers, like macOS default) scrolling"),
     Opt("scroll", "horizontal", True, "Allow horizontal scrolling"),
     Opt("scroll", "acceleration", 0.6, "Scroll acceleration amount (0 = linear)", 0.0, 3.0, 0.05),
@@ -73,7 +78,8 @@ S: list[Opt] = [
     Opt("momentum", "stop_hold_ms", 160,
         "Touchpad mode: when you touch to stop momentum, hold the virtual fingers still this long so apps see zero velocity",
         0, 400, 10, advanced=True),
-    Opt("momentum", "rate_hz", 120, "Momentum event rate", 30, 240, 10, advanced=True),
+    Opt("momentum", "rate_hz", 0, "Momentum event rate (0 = same as scroll.output_hz, or 120 if that is 0)", 0, 480, 10,
+        advanced=True),
     # ---------------- click ----------------
     Opt("click", "source", "button", "button = the pad's own physical click; pressure = click from pressure threshold; both",
         choices=("button", "pressure", "both")),
