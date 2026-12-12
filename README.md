@@ -84,8 +84,9 @@ The tuner (`magicpad-tuner`): pointer tab with the live acceleration-curve plot,
 ## Install
 
 ```bash
+mkdir -p ~/Applications && cd ~/Applications
 git clone https://github.com/giordcer/magicpad.git
-cd magicpad
+cd magicpad                     # ~/Applications/magicpad
 ./install.sh                    # user part: ~/.local, systemd --user service, config (no root)
 sudo ./install.sh --system      # one time: udev rule (seat 'uaccess' ACL for the trackpad + /dev/uinput)
                                 #           and load hid_magicmouse at boot
@@ -111,12 +112,28 @@ Files installed:
   trackpad connects and whenever you change the setting. It never writes any other report. Sources:
   mwyborski/Linux-Magic-Trackpad-2-Driver issue #28 (dos1's capture of the macOS values), dos1's hid-magicmouse
   fork, and Christian Fressl's 2026 LKML patch "HID: magicmouse: add haptic click configuration for Magic Trackpad 2".
-  This needs the hidraw lines of the udev rule (`sudo ./install.sh --system`).
-* **Not possible on the Magic Trackpad 2, as far as public reverse engineering shows:** firing a haptic pulse on
-  demand (so force click has no second "thunk"), or putting the trackpad in host-controlled click mode the way
-  macOS and Asahi do with built-in MacBook trackpads. The firmware always decides when to click and plays the
-  configured feedback. Setting `click.source = "pressure"` together with `click.haptic = "off"` comes close
-  to the host deciding the click, but then you feel nothing.
+  This needs the hidraw lines of the udev rule (`sudo ~/Applications/magicpad/install.sh --system`).
+* **Force-click haptics (the second "thunk"):** `click.force_haptic`
+  * `pulse` (default): the trackpad keeps clicking by itself, exactly as before. When you press through the force
+    threshold, magicpad fires one haptic pulse (output report 0x53, the trackpad's one-shot actuator report;
+    over Bluetooth wrapped in 0xF2). Pick it with `click.force_pulse` = tick / click / release / force / custom
+    (`force_pulse_custom` = [A, B, C], `force_pulse_shape`). `click.force_release_pulse = true` adds a light tick
+    when you ease off.
+  * `hostclick`: like macOS, magicpad decides **both** clicks from pressure and plays a pulse for each
+    (`host_press_pressure`, `host_release_pressure`, `host_click_pulse`, `host_release_pulse`; the deep click uses
+    the force settings below). magicpad sends feature report 0x21 = 1 to switch the trackpad's own clicking off,
+    and 0x21 = 0 to switch it back on when it stops, pauses (`magicpadctl pause` or the 5-finger hold), crashes
+    (Python `atexit` and `finally`), is killed (systemd `ExecStopPost` runs `magicpadctl restore-click`), hangs
+    (an in-process watchdog after `click.watchdog_s`, and systemd `WatchdogSec`), or when you switch the setting
+    back. **Fallback:** if clicks ever go dead, run `magicpadctl restore-click --force`, or switch the trackpad off
+    and on (or re-connect it). The trackpad comes back in normal clicking mode after a power cycle.
+  * `off`: no pulse.
+  * Try pulses by hand: `magicpadctl pulse tick|click|release|force` or `magicpadctl pulse custom 0x30 0x1e 0x1e
+    --shape force` (add `--dry-run` to print the bytes only), or the pulse buttons in the tuner.
+  * Safety: every pulse is clamped byte by byte to the strongest published pulse
+    (`F2 53 01 3F 96 02 26 24 30 06 01 26 18 64 18`), the fixed bytes can't be changed, and pulses are rate
+    limited (at most one every 35 ms). The byte values come from the nexustar and Suyurov hid-magicmouse forks
+    (MT2 over Bluetooth) and Fressl's LKML patch (0x53 on the 2024 model). magicpad's code is independent.
 * **Force click:** after the click, press harder. With `force_mode = "relative"` (the default), it fires once
   pressure rises `force_delta` (45) above the pressure at the moment of the click. `force_click` can be middle
   (default), right, double, back, forward, or `key:<combo>` (e.g. `key:meta+w` for Overview).
@@ -214,6 +231,17 @@ Files installed:
 | `silent` | `false` |  | Silent clicking (macOS 'Silent clicking': keep the tap feel, drop most of the sound) |
 | `haptic_click_custom` | `[23, 6, 6]` |  | custom: press feedback bytes [A, B, C] (A <= 48, B/C <= 12; macOS firm = [30, 8, 8]) |
 | `haptic_release_custom` | `[20, 0, 0]` |  | custom: release feedback bytes [A, B, C] |
+| `force_haptic` | `"pulse"` | off / pulse / hostclick | Force-click haptic (the macOS second 'thunk'): off; pulse = keep the trackpad's own click and fire one pulse at the force threshold; hostclick = magicpad makes both clicks from pressure (trackpad's own clicking switched off while magicpad runs, restored on exit/pause) |
+| `force_pulse` | `"force"` | tick / click / release / force / custom | Pulse played at the force threshold: tick / click / release / force / custom |
+| `force_pulse_custom` | `[48, 30, 30]` |  | custom force pulse strength [A, B, C] (capped at the force preset 63, 38, 38) |
+| `force_pulse_shape` | `"force"` | tick / click / release / force | custom force pulse: waveform shape borrowed from this preset |
+| `force_release_pulse` | `false` |  | Also play a light pulse when you ease off a force click |
+| `force_hysteresis` | `30` | 5 - 100 | Force click re-arms when pressure drops this far below the threshold |
+| `host_press_pressure` | `80` | 20 - 200 | hostclick: pressure (0-253) that makes a click |
+| `host_release_pressure` | `45` | 5 - 180 | hostclick: pressure below which the click releases |
+| `host_click_pulse` | `"click"` | off / tick / click / release / force | hostclick: pulse played on click |
+| `host_release_pulse` | `"release"` | off / tick / click / release / force | hostclick: pulse played on release |
+| `watchdog_s` | `2.0` | 0.5 - 10 | hostclick: restore the trackpad's own clicking if magicpad stalls this long |
 
 **[tap]**
 
@@ -297,14 +325,15 @@ virtual finger is ever left stuck. `magicpadctl record` captures real event stre
   device resolution, points versus pixels) differ from Linux's. `macos_input_scale` and
   `px_per_inch` bridge that gap and are meant to be tuned by feel. It is *not* a bit‑exact clone
   of a current Mac.
-* The MT2's haptic "click" is produced by its firmware. magicpad can change the configured click
-  strength (light / medium / firm / off) and enable silent clicking, but it cannot fire a haptic
-  pulse on demand. **Force click therefore has no second haptic "thunk"** like a Mac; you get the
-  action only.
+* Force-click pulses use community-published byte values, not a capture of what macOS plays for
+  its deep click, so the feel is close to a Mac but not identical. The `hostclick` mode adds a
+  little Bluetooth latency to every click.
+* Pulses and host-click mode are tested on the MT2 over Bluetooth only; USB is implemented
+  (same report on the interface that declares 0x53) but untested.
 * Force click is approximate: the kernel reports per‑touch pressure from 0 to 253, not Apple's
   force stages. Tune `click.force_delta` to taste.
-* Haptic settings are skipped for the 2024 USB‑C model over Bluetooth, which has no documented
-  haptic report.
+* Haptic settings and pulses are skipped for the 2024 USB‑C model over Bluetooth, which has no
+  documented haptic report framing.
 * In `touchpad` scroll mode, a very long continuous scroll (over about 390 mm of virtual finger
   travel) makes one tiny re‑anchor of the virtual fingers.
 * With three‑finger drag on, 3‑finger KWin swipes are used for dragging (as on a Mac). Set KWin
@@ -335,6 +364,12 @@ magicpad builds on work by others:
   haptic click values captured from macOS.
 * [dos1's fork of Linux-Magic-Trackpad-2-Driver](https://github.com/dos1/Linux-Magic-Trackpad-2-Driver):
   haptic click-strength and silent-clicking support.
+* [nexustar/linux-hid-magicmouse](https://github.com/nexustar/linux-hid-magicmouse) and
+  [Suyurov/linux-magic-trackpad2-suite](https://github.com/Suyurov/linux-magic-trackpad2-suite) (GPL kernel
+  forks): the published 0x53 pulse bytes and the 0x21 host-click switch for the MT2. Only the byte values
+  (facts) are used; no code.
+* [AsahiLinux PR #573](https://github.com/AsahiLinux/linux/pull/573): the same host-click/play scheme on
+  Apple Silicon MacBook trackpads.
 * [Christian Fressl, "[PATCH v2] HID: magicmouse: add haptic click configuration for Magic Trackpad 2"](https://lkml.iu.edu/hypermail/linux/kernel/2605.1/13417.html) (LKML, May 2026).
 * [Apple IOHIDFamily](https://github.com/apple-oss-distributions/IOHIDFamily) (APSL-2.0): the
   parametric pointer acceleration curve. magicpad's implementation was written independently from

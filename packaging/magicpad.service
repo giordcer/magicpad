@@ -14,6 +14,12 @@ ExecStart=@PY@ -m magicpad.daemon
 # instantly. systemd retries 5x/minute, then leaves the stock driver in charge.
 Restart=on-failure
 RestartSec=1
+# Force-click 'hostclick' mode switches the trackpad's own clicking off while magicpad runs.
+# The daemon switches it back on exit/pause/stall; this also does it after a crash or kill -9.
+ExecStopPost=@PY@ -m magicpad.cli restore-click --quiet
+# The daemon pings systemd every second; if it hangs, systemd restarts it (and ExecStopPost runs).
+NotifyAccess=main
+WatchdogSec=10
 
 [Install]
 WantedBy=graphical-session.target

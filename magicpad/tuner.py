@@ -85,6 +85,15 @@ class Tuner(QtWidgets.QWidget):
         test.setPlainText("\n".join(f"Scroll test line {i:04d} - flick with two fingers to feel momentum; "
                                     f"pinch, tap, and click here too." for i in range(1, 2001)))
         test.setMaximumHeight(150)
+        hp = QtWidgets.QHBoxLayout()
+        hp.addWidget(QtWidgets.QLabel("Feel a haptic pulse:"))
+        for name in ("tick", "click", "release", "force"):
+            pb = QtWidgets.QPushButton(name)
+            pb.setToolTip(f"magicpadctl pulse {name}")
+            pb.clicked.connect(lambda _=False, n=name: self.pulse(n))
+            hp.addWidget(pb)
+        hp.addStretch()
+        lay.addLayout(hp)
         lay.addWidget(QtWidgets.QLabel("Test area:"))
         lay.addWidget(test)
         self.rebuild()
@@ -195,6 +204,11 @@ class Tuner(QtWidgets.QWidget):
         cfg = C.load()
         if hasattr(self, "plot"):
             self.plot.set_cfg(cfg["pointer"])
+
+    def pulse(self, name):
+        import subprocess, sys
+        r = subprocess.run([sys.executable, "-m", "magicpad.cli", "pulse", name], capture_output=True, text=True)
+        self.status.setText((r.stdout or r.stderr).strip().splitlines()[-1] if (r.stdout or r.stderr) else "")
 
     def apply_preset(self):
         C.apply_preset(self.preset.currentText())

@@ -1,7 +1,9 @@
 """magicpad daemon: find the trackpad, grab it, run the engine, emit through uinput."""
 from __future__ import annotations
 
+import atexit
 import errno
+import socket
 import glob
 import json
 import logging
@@ -182,6 +184,9 @@ class UInputOutput(Output):
     def set_paused(self, p):
         self.d.on_pause(p)
 
+    def haptic(self, kind):
+        self.d.on_haptic(kind)
+
     def close(self):
         self.mouse.close()
         self.tp.close()
@@ -246,6 +251,9 @@ class Daemon:
         self.next_live = 0.0
         self.log_seen = 0
         self.max_p_session = 0
+        self.act: haptics.Actuator | None = None
+        self.wd: haptics.Watchdog | None = None
+        self.pulse_state = "not available"
 
     def _mtime(self):
         try:
@@ -258,7 +266,8 @@ class Daemon:
         os.makedirs(RUNTIME, exist_ok=True)
         st = {"state": state, "pid": os.getpid(), "paused": self.paused, "time": time.time(),
               "device": self.dev.path if self.dev else None, "device_name": self.dev.name if self.dev else None,
-              "config": self.config_path, "haptics": self.haptic_state, **extra}
+              "config": self.config_path, "haptics": self.haptic_state, "force_haptic": self.force_haptic_status(),
+              **extra}
         tmp = STATUS + ".tmp"
         with open(tmp, "w") as f:
             json.dump(st, f)
@@ -290,6 +299,8 @@ class Daemon:
                  node, dev.name, dev.bustype, dev.vendor, dev.product, geom.width, geom.height,
                  geom.has_pressure, geom.has_size, self.nslots)
         self.apply_haptics(force=True)
+        self._open_actuator()
+        self.sync_hostclick("attach")
         nodes = {VPOINTER_NAME: self.out.mouse.event_node(), VTOUCHPAD_NAME: self.out.tp.event_node()}
         if self.cfg["device"]["kwin_integration"] and all(nodes.values()):
             threading.Thread(target=kwin_configure, args=(nodes,), daemon=True).start()
@@ -311,7 +322,76 @@ class Daemon:
             self.haptic_state = f"failed: {e}"
         log.info("haptics: %s", self.haptic_state)
 
+    # -------------------------------------------------- pulses / host-click mode
+    def _open_actuator(self):
+        self.act = None
+        dev = self.dev
+        if dev.product == 0x0324 and dev.bustype == 0x05:
+            self.pulse_state = "unavailable: 2024 USB-C model over Bluetooth (pulse framing unknown)"
+            return
+        node, kind = haptics.find_target(dev.path, dev.bustype)
+        if node is None:
+            self.pulse_state = "unavailable: " + kind
+        elif not os.access(node, os.W_OK):
+            self.pulse_state = f"no permission for {node}: {haptics.PERM_HINT}"
+        else:
+            self.act = haptics.Actuator(node, kind)
+            self.pulse_state = f"ready via {node} ({kind})"
+        log.info("force-click haptics: %s", self.pulse_state)
+
+    def force_haptic_status(self) -> str:
+        mode = self.cfg["click"]["force_haptic"]
+        if self.act is None:
+            return f"{mode}: {self.pulse_state}"
+        hc = "host-click ON" if self.act.hostclick else "firmware clicks"
+        return f"{mode} ({hc}), {self.pulse_state}, pulses sent {self.act.sent}, errors {self.act.errors}"
+
+    def want_hostclick(self) -> bool:
+        return (self.cfg["click"]["force_haptic"] == "hostclick" and not self.paused and self.dev is not None
+                and self.act is not None and self.engine is not None and self.engine.geom.has_pressure)
+
+    def sync_hostclick(self, reason=""):
+        """Put the trackpad in the click mode the config asks for (and only while magicpad is in charge)."""
+        if self.act is None:
+            if self.engine:
+                self.engine.hostclick = False
+            return
+        want = self.want_hostclick()
+        if want and not self.act.hostclick:
+            if self.engine and self.engine.held_click is not None:
+                self.engine.release_all(time.monotonic())
+            self.act.set_hostclick(True, reason)
+        elif not want and (self.act.hostclick or os.path.exists(self.act.marker)):
+            self.act.restore(reason)
+        if self.engine:
+            self.engine.hostclick = self.act.hostclick
+
+    def pulse_body_for(self, kind: str):
+        ck = self.cfg["click"]
+        if kind == "force":
+            name = ck["force_pulse"]
+            return haptics.pulse_body(name, ck["force_pulse_custom"] if name == "custom" else None,
+                                      ck["force_pulse_shape"])
+        if kind == "force_release":
+            return haptics.pulse_body("tick")
+        name = ck["host_click_pulse"] if kind == "click" else ck["host_release_pulse"]
+        return None if name == "off" else haptics.pulse_body(name)
+
+    def on_haptic(self, kind):
+        if self.act is None or self.paused:
+            return
+        try:
+            body = self.pulse_body_for(kind)
+        except ValueError as e:
+            log.warning("pulse config: %s", e)
+            return
+        if body is not None:
+            self.act.pulse(body)
+
     def detach(self, reason=""):
+        if self.act:
+            self.act.close("detach")
+            self.act = None
         if self.engine:
             try:
                 self.engine.release_all(time.monotonic())
@@ -348,6 +428,7 @@ class Daemon:
                 self.dev.grab(not p and self.cfg["device"]["grab"])
             except OSError:
                 pass
+        self.sync_hostclick("paused" if p else "resumed")
         log.info("magicpad %s", "PAUSED - stock driver active" if p else "resumed")
         self.write_status("paused" if p else "running")
 
@@ -364,6 +445,7 @@ class Daemon:
         if self.engine:
             self.engine.configure(cfg)
             self.apply_haptics()
+            self.sync_hostclick("config")
             if self.dev and not self.paused:
                 try:
                     self.dev.grab(cfg["device"]["grab"])
@@ -455,9 +537,24 @@ class Daemon:
         self.write_status("waiting")
         next_scan = 0.0
         next_cfg = 0.0
+        next_notify = 0.0
+        atexit.register(lambda: self.act and self.act.close("exit"))
+        self.wd = haptics.Watchdog(lambda: self.act, timeout=self.cfg["click"]["watchdog_s"])
+        self.wd.start()
+        sd_notify("READY=1")
         try:
             while self.running:
                 now = time.monotonic()
+                self.wd.heartbeat()
+                self.wd.timeout = self.cfg["click"]["watchdog_s"]
+                if now >= next_notify:
+                    next_notify = now + 1.0
+                    sd_notify("WATCHDOG=1")
+                if self.wd.tripped:
+                    self.wd.tripped = False
+                    if self.engine:
+                        self.engine.hostclick = False
+                    self.sync_hostclick("watchdog recovery")
                 if self.toggle_req:
                     self.toggle_req = False
                     if self.engine:
@@ -498,6 +595,7 @@ class Daemon:
                 if self.engine:
                     self.engine.tick(time.monotonic())
         finally:
+            self.wd.stop()
             self.detach("(shutdown)")
             self.write_status("stopped")
 
@@ -521,6 +619,21 @@ class Daemon:
                     self.out = None
                 self.engine = None
                 self.dev = None
+
+
+def sd_notify(msg: str):
+    """Minimal systemd notify (READY / WATCHDOG keep-alive); no-op outside systemd."""
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return
+    if addr.startswith("@"):
+        addr = "\0" + addr[1:]
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM | socket.SOCK_CLOEXEC) as s:
+            s.connect(addr)
+            s.send(msg.encode())
+    except OSError:
+        pass
 
 
 def main(argv=None):

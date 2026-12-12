@@ -18,8 +18,11 @@ magicpad-recording*.json
 *.dump
 recordings/
 
-# Work in progress / captures
-tools/mac-capture/
+# Mac capture outputs (may contain unrelated Bluetooth traffic)
+tools/mac-capture/*.pklg
+tools/mac-capture/*.zip
+tools/mac-capture/mt2-capture-*/
+tools/mac-capture/actuations.plist
 
 # Editors / OS
 .vscode/

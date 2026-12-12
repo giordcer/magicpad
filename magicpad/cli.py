@@ -12,6 +12,7 @@ from . import config as C
 from .motion import PointerCurve, scroll_gain, Momentum
 
 SERVICE = "magicpad.service"
+SUDO_HINT = "sudo ~/Applications/magicpad/install.sh --system"
 
 
 def _sysctl(*args):
@@ -35,7 +36,7 @@ def cmd_status(a):
         print("trackpad: not found (connect it over Bluetooth or USB-C)")
     for p in pads:
         print(f"trackpad: {p['node']} {p['name']} bus={p['bus']:#x} {p['vendor']:04x}:{p['product']:04x} "
-              f"{'readable' if p['readable'] else 'NOT readable -> run: sudo ./install.sh --system'}")
+              f"{'readable' if p['readable'] else 'NOT readable -> run: ' + SUDO_HINT}")
     print(f"config:  {C.CONFIG_PATH}")
 
 
@@ -49,14 +50,14 @@ def cmd_doctor(a):
     chk(sys.version_info >= (3, 11), f"python {sys.version.split()[0]}", "python >= 3.11 required (tomllib)")
     chk(os.path.isdir("/sys/module/hid_magicmouse"), "hid_magicmouse kernel module loaded",
         "hid_magicmouse not loaded: sudo modprobe hid_magicmouse")
-    chk(os.access("/dev/uinput", os.W_OK), "/dev/uinput writable", "/dev/uinput not writable: sudo ./install.sh --system")
+    chk(os.access("/dev/uinput", os.W_OK), "/dev/uinput writable", "/dev/uinput not writable: " + SUDO_HINT)
     chk(os.path.exists("/etc/udev/rules.d/70-magicpad.rules"), "udev rule installed",
-        "udev rule missing: sudo ./install.sh --system")
+        "udev rule missing: " + SUDO_HINT)
     from .daemon import find_trackpads
     pads = find_trackpads(C.load()["device"]["match_names"])
     chk(pads, "trackpad present: " + ", ".join(p["node"] for p in pads), "trackpad not connected")
     for p in pads:
-        chk(p["readable"], f"{p['node']} readable", f"{p['node']} not readable: sudo ~/magicpad/install.sh --system")
+        chk(p["readable"], f"{p['node']} readable", f"{p['node']} not readable: {SUDO_HINT}")
     for p in pads:
         from . import haptics
         node, kind = haptics.find_target(p["node"], p["bus"])
@@ -64,16 +65,28 @@ def cmd_doctor(a):
             print(f"  OK   haptics interface {node} ({kind}) writable")
         else:
             print(f"  WARN haptics (click feel) not available: {node or kind}"
-                  + ("" if not node else " not writable -> sudo ~/magicpad/install.sh --system"))
+                  + ("" if not node else " not writable -> " + SUDO_HINT))
     try:
         from .daemon import STATUS
-        print("       haptics status:", json.load(open(STATUS)).get("haptics"))
+        st = json.load(open(STATUS))
+        print("       haptics status:", st.get("haptics"))
+        print("       force-click haptics:", st.get("force_haptic"))
     except (OSError, ValueError):
         pass
     act = _sysctl("is-active", SERVICE).stdout.strip()
     chk(act == "active", "service active", f"service {act}: systemctl --user start magicpad")
     cfg = C.load()
     chk(not cfg.warnings, "config valid", "config warnings: " + "; ".join(cfg.warnings))
+    from . import haptics as Hp
+    if os.path.exists(Hp.HOSTCLICK_MARKER):
+        st_ok = False
+        try:
+            from .daemon import STATUS
+            st_ok = "host-click ON" in (json.load(open(STATUS)).get("force_haptic") or "")
+        except (OSError, ValueError):
+            pass
+        chk(st_ok and act == "active", "host-click mode active and owned by the running daemon",
+            "host-click marker left behind: run 'magicpadctl restore-click'")
     print("all good" if ok else "some checks failed (see above)")
     return 0 if ok else 1
 
@@ -236,10 +249,13 @@ def cmd_monitor(a):
 def cmd_haptic(a):
     if a.level is None:
         cfg = C.load()
-        print(f"click.haptic = {cfg['click']['haptic']}, click.silent = {cfg['click']['silent']}")
+        print(f"click.haptic = {cfg['click']['haptic']}, click.silent = {cfg['click']['silent']}, "
+              f"click.force_haptic = {cfg['click']['force_haptic']} ({cfg['click']['force_pulse']})")
         try:
             from .daemon import STATUS
-            print("trackpad:", json.load(open(STATUS)).get("haptics"))
+            st = json.load(open(STATUS))
+            print("trackpad:", st.get("haptics"))
+            print("force click:", st.get("force_haptic"))
         except (OSError, ValueError):
             pass
         return
@@ -247,6 +263,62 @@ def cmd_haptic(a):
     if a.silent is not None:
         C.set_value("click.silent", a.silent)
     print("set; the daemon writes it to the trackpad within a second (see: magicpadctl haptic)")
+
+
+def _haptic_target():
+    from . import haptics as Hp
+    from .daemon import find_trackpads
+    for p in find_trackpads(C.load()["device"]["match_names"]):
+        if p["product"] == 0x0324 and p["bus"] == 0x05:
+            continue
+        node, kind = Hp.find_target(p["node"], p["bus"])
+        if node:
+            return node, kind
+    hr = Hp.trackpad_hidraws()
+    return hr[0] if hr else (None, "no Magic Trackpad 2 haptic interface found")
+
+
+def cmd_pulse(a):
+    """Fire ONE haptic pulse (output report 0x53). Capped at the published force pulse."""
+    from . import haptics as Hp
+    try:
+        abc = [int(v, 0) for v in a.abc] if a.name == "custom" else None
+        body = Hp.pulse_body(a.name, abc, a.shape)
+    except ValueError as e:
+        sys.exit(str(e))
+    node, kind = _haptic_target()
+    if node is None:
+        sys.exit(kind)
+    rep = Hp.pulse_report(body, kind)
+    print(f"{a.name}: {rep.hex(' ')}  -> {node} ({kind})")
+    if a.dry_run:
+        return
+    if not os.access(node, os.W_OK):
+        sys.exit(f"{node} not writable: {SUDO_HINT}")
+    fd = os.open(node, os.O_RDWR | os.O_CLOEXEC)
+    try:
+        os.write(fd, rep)
+    finally:
+        os.close(fd)
+    print("sent (one pulse)")
+
+
+def cmd_restore_click(a):
+    """Switch the trackpad back to its own (firmware) clicking. Run by systemd after the service stops."""
+    from . import haptics as Hp
+    try:
+        from .daemon import STATUS
+        if not a.force and _sysctl("is-active", SERVICE).stdout.strip() == "active" and \
+                "host-click ON" in (json.load(open(STATUS)).get("force_haptic") or ""):
+            print("the running daemon owns host-click mode; use 'magicpadctl set click.force_haptic pulse' "
+                  "or 'magicpadctl pause' (or --force)")
+            return 1
+    except (OSError, ValueError):
+        pass
+    res = Hp.restore_all(force=a.force)
+    if not a.quiet:
+        print("\n".join(res) if res else "nothing to do (host-click mode was not left on; use --force to send anyway)")
+    return 0
 
 
 def cmd_tuner(a):
@@ -280,6 +352,17 @@ def main(argv=None):
     q.add_argument("level", nargs="?", choices=["light", "medium", "firm", "off", "unchanged", "custom"])
     q.add_argument("--silent", choices=["true", "false"])
     q.set_defaults(f=cmd_haptic)
+    q = sp.add_parser("pulse", help="fire one haptic pulse: tick | click | release | force | custom A B C")
+    q.add_argument("name", choices=["tick", "click", "release", "force", "custom"])
+    q.add_argument("abc", nargs="*", help="custom: strength bytes A B C (e.g. 0x30 0x1e 0x1e)")
+    q.add_argument("--shape", default="click", choices=["tick", "click", "release", "force"],
+                   help="custom: waveform shape to borrow (default click)")
+    q.add_argument("--dry-run", action="store_true", help="print the bytes, send nothing")
+    q.set_defaults(f=cmd_pulse)
+    q = sp.add_parser("restore-click", help="switch the trackpad back to its own clicking (undo host-click mode)")
+    q.add_argument("--force", action="store_true", help="send even if magicpad did not leave host-click on")
+    q.add_argument("--quiet", action="store_true")
+    q.set_defaults(f=cmd_restore_click)
     a = p.parse_args(argv)
     return a.f(a) or 0
 

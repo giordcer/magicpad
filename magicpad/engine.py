@@ -30,6 +30,7 @@ class Output:
     def sync(self): ...
     def set_paused(self, paused: bool): ...
     def keys(self, codes: list[int]): ...       # press codes in order, release in reverse
+    def haptic(self, kind: str): ...            # 'click' | 'release' | 'force' | 'force_release'
 
 
 class RecordingOutput(Output):
@@ -70,6 +71,12 @@ class RecordingOutput(Output):
 
     def keys(self, codes):
         self.events.append(("keys", tuple(codes)))
+
+    def haptic(self, kind):
+        self.events.append(("haptic", kind))
+
+    def haptics(self, kind=None):
+        return [e[1] for e in self.events if e[0] == "haptic" and (kind is None or e[1] == kind)]
 
     def clicks(self, code=BTN_LEFT):
         return sum(1 for e in self.events if e[0] == "button" and e[1] == code and e[2])
@@ -128,6 +135,7 @@ class Engine:
         self.log_count = 0
         self.phys_button = False
         self.pressure_pressed = False
+        self.hostclick = False          # set by the daemon while the trackpad is in host-click mode
         # pointer state
         self.primary = None
         self.frac = [0.0, 0.0]
@@ -316,10 +324,17 @@ class Engine:
         src = self._c("click", "source")
         pressed_phys = button
         maxp = max((c.pressure for c in act), default=0)
+        host = self.hostclick and self.geom.has_pressure
+        if host:
+            # the trackpad no longer clicks by itself: decide clicks from pressure
+            src, pressed_phys = "pressure", False
+            p_on, p_off = self._c("click", "host_press_pressure"), self._c("click", "host_release_pressure")
+        else:
+            p_on, p_off = self._c("click", "press_pressure"), self._c("click", "release_pressure")
         if src in ("pressure", "both") and self.geom.has_pressure:
-            if not self.pressure_pressed and maxp >= self._c("click", "press_pressure"):
+            if not self.pressure_pressed and maxp >= p_on:
                 self.pressure_pressed = True
-            elif self.pressure_pressed and maxp < self._c("click", "release_pressure"):
+            elif self.pressure_pressed and maxp < min(p_off, p_on - 1):
                 self.pressure_pressed = False
         else:
             self.pressure_pressed = False
@@ -345,9 +360,15 @@ class Engine:
                 self.sess["clicked"] = True
             for c in self.contacts.values():
                 c.clicked = True
+            if host:
+                self.out.haptic("click")
             self.out.button(code, True)
             self._logev((t, f"click {self._bname(code)} at pressure {maxp}"))
         elif not down and self.held_click is not None:
+            if host:
+                self.out.haptic("release")
+            elif self.force_fired and self._c("click", "force_haptic") != "off"                     and self._c("click", "force_release_pulse"):
+                self.out.haptic("force_release")
             if not self.left_suppressed:
                 self.out.button(self.held_click, False)
             self._logev((t, f"release (pressure {maxp})"))
@@ -365,11 +386,19 @@ class Engine:
             else:
                 thr = self._c("click", "force_pressure")
             self.force_threshold = thr
-            if fc != "none" and not self.force_fired and maxp >= thr and t - self.click_t >= 0.06:
+            fh = self._c("click", "force_haptic")
+            if (fc != "none" or fh != "off") and not self.force_fired and maxp >= thr and t - self.click_t >= 0.06:
                 self.force_fired = True
-                self._force_action(t, fc, maxp, thr)
-            elif self.force_fired and maxp < thr - 30:
+                if fh != "off":
+                    self.out.haptic("force")
+                if fc != "none":
+                    self._force_action(t, fc, maxp, thr)
+                else:
+                    self._logev((t, f"FORCE CLICK (haptic only, pressure {maxp} >= {thr})"))
+            elif self.force_fired and maxp < thr - self._c("click", "force_hysteresis"):
                 self.force_fired = False
+                if fh != "off" and self._c("click", "force_release_pulse"):
+                    self.out.haptic("force_release")
 
     def _logev(self, item):
         self.log.append(item)
