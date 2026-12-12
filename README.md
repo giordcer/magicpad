@@ -122,9 +122,10 @@ Files installed:
     saving: `magicpadctl pulse force --strength 45`. Mapping: 0 = no pulse; 1-100 % scales the pulse's strength
     bytes A/B/C linearly from a tick-level floor (12/04/04 hex) to the hard cap (3F/26/26, the published force
     pulse), always in the force waveform shape. 60 % = 2D/18/18.
-  * **Precedence:** `click.force_pulse` (advanced) defaults to `strength`, which uses `force_strength`. Setting it
-    to a fixed preset (tick / click / release / force) or `custom` (`force_pulse_custom` = [A, B, C],
-    `force_pulse_shape`) makes `force_strength` ignored.
+  * **Precedence:** `force_strength` always sets the strength. `click.force_pulse` (advanced) only picks the waveform
+    shape: `strength` (default) = force shape, or the tick / click / release / force preset's shape. The one exception
+    is `force_pulse = "custom"`, which sends the raw `force_pulse_custom` bytes [A, B, C] (in `force_pulse_shape`)
+    and ignores `force_strength`.
   * `hostclick`: like macOS, magicpad decides **both** clicks from pressure and plays a pulse for each
     (`host_press_pressure`, `host_release_pressure`, `host_click_strength` (0-100 %, default 15, about the stock
     medium click; same mapping in the click waveform shape), `host_release_pulse`; the deep click uses
@@ -239,8 +240,8 @@ Files installed:
 | `haptic_click_custom` | `[23, 6, 6]` |  | custom: press feedback bytes [A, B, C] (A <= 48, B/C <= 12; macOS firm = [30, 8, 8]) |
 | `haptic_release_custom` | `[20, 0, 0]` |  | custom: release feedback bytes [A, B, C] |
 | `force_haptic` | `"pulse"` | off / pulse / hostclick | Force-click haptic (the macOS second 'thunk'): off; pulse = keep the trackpad's own click and fire one pulse at the force threshold; hostclick = magicpad makes both clicks from pressure (trackpad's own clicking switched off while magicpad runs, restored on exit/pause) |
-| `force_strength` | `60` | 0 - 100 | Force-click haptic strength, % (0 = no pulse, 1 = tick-level, 100 = strongest allowed). Used when force_pulse = strength (the default) |
-| `force_pulse` | `"strength"` | strength / tick / click / release / force / custom | Advanced: what plays at the force threshold. strength = force-shaped pulse at force_strength (default); tick / click / release / force = a fixed preset; custom = force_pulse_custom bytes |
+| `force_strength` | `60` | 0 - 100 | Force-click haptic strength, % (0 = no pulse, 1 = tick-level, 100 = strongest allowed). Applies unless force_pulse = custom |
+| `force_pulse` | `"strength"` | strength / tick / click / release / force / custom | Advanced: waveform shape of the force pulse, played at force_strength. strength (default) = force shape; tick / click / release / force = that preset's shape; custom = raw force_pulse_custom bytes (ignores force_strength) |
 | `force_pulse_custom` | `[48, 30, 30]` |  | custom force pulse strength [A, B, C] (capped at the force preset 63, 38, 38) |
 | `force_pulse_shape` | `"force"` | tick / click / release / force | custom force pulse: waveform shape borrowed from this preset |
 | `force_release_pulse` | `false` |  | Also play a light pulse when you ease off a force click |

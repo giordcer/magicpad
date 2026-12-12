@@ -222,6 +222,9 @@ class Tuner(QtWidgets.QWidget):
             return
         self._last_try = now
         shape = TRY_KEYS[key]
+        if key == "click.force_strength":           # preview in the shape the daemon will actually play
+            fp = C.load()["click"]["force_pulse"]
+            shape = "force" if fp in ("strength", "custom") else fp
         self.pulse(shape, ["--strength", f"{val:g}"])
 
     def pulse(self, name, extra=()):

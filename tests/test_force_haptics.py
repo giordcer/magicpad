@@ -269,9 +269,13 @@ class DaemonRestorePaths(unittest.TestCase):
         d.on_haptic("force")                                # default: force_strength 60 %
         self.assertEqual(d.act.writes[-1].hex(" "), "f2 53 01 2d 96 02 18 24 30 06 01 18 18 64 18")
         d.act.last_pulse = 0
-        d.cfg = C.parse('[click]\nforce_pulse = "force"\n')
+        d.cfg = C.parse('[click]\nforce_pulse = "force"\nforce_strength = 100\n')
         d.on_haptic("force")
         self.assertEqual(d.act.writes[-1].hex(" "), "f2 53 01 3f 96 02 26 24 30 06 01 26 18 64 18")
+        d.act.last_pulse = 0
+        d.cfg = C.parse('[click]\nforce_pulse = "click"\nforce_strength = 60\n')
+        d.on_haptic("force")                                # preset name = shape, slider = strength
+        self.assertEqual(d.act.writes[-1].hex(" "), "f2 53 01 2d 78 02 18 24 30 06 01 18 18 48 12")
         d.act.last_pulse = 0
         d.cfg = C.parse('[click]\nforce_pulse = "custom"\nforce_pulse_custom = [255, 1, 2]\n')
         d.on_haptic("force")

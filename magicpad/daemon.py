@@ -370,10 +370,9 @@ class Daemon:
         ck = self.cfg["click"]
         if kind == "force":
             name = ck["force_pulse"]
-            if name == "strength":
-                return haptics.strength_body(ck["force_strength"], "force")
-            return haptics.pulse_body(name, ck["force_pulse_custom"] if name == "custom" else None,
-                                      ck["force_pulse_shape"])
+            if name == "custom":       # raw bytes: the only thing that bypasses the strength slider
+                return haptics.pulse_body("custom", ck["force_pulse_custom"], ck["force_pulse_shape"])
+            return haptics.strength_body(ck["force_strength"], "force" if name == "strength" else name)
         if kind == "force_release":
             return haptics.pulse_body("tick")
         name = ck["host_click_pulse"] if kind == "click" else ck["host_release_pulse"]

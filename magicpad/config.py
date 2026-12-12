@@ -108,10 +108,10 @@ S: list[Opt] = [
         "switched off while magicpad runs, restored on exit/pause)", choices=("off", "pulse", "hostclick")),
     Opt("click", "force_strength", 60,
         "Force-click haptic strength, % (0 = no pulse, 1 = tick-level, 100 = strongest allowed). "
-        "Used when force_pulse = strength (the default)", 0, 100, 1),
+        "Applies unless force_pulse = custom", 0, 100, 1),
     Opt("click", "force_pulse", "strength",
-        "Advanced: what plays at the force threshold. strength = force-shaped pulse at force_strength (default); "
-        "tick | click | release | force = a fixed preset; custom = force_pulse_custom bytes",
+        "Advanced: waveform shape of the force pulse, played at force_strength. strength (default) = force shape; "
+        "tick | click | release | force = that preset's shape; custom = raw force_pulse_custom bytes (ignores force_strength)",
         choices=("strength", "tick", "click", "release", "force", "custom"), advanced=True),
     Opt("click", "force_pulse_custom", [0x30, 0x1E, 0x1E],
         "custom force pulse strength [A, B, C] (capped at the force preset 63, 38, 38)", advanced=True),
